@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sniper AI</string>
+    <string name="accessibility_service_description">Sniper AI Tactical OS Control: Enables hands-free voice navigation, screen reading, and automated phone control for Boss.</string>
+</resources>
