@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Dark Obsidian Base -->
+    <path
+        android:fillColor="#080D12"
+        android:pathData="M0,0h108v108h-108z" />
+
+    <!-- Outer Neon Emerald Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#00FFA3"
+        android:strokeWidth="2.5"
+        android:pathData="M54,12 A42,42 0 1,1 53.99,12 Z" />
+
+    <!-- Inner Tactical Gold Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFD700"
+        android:strokeWidth="1.8"
+        android:pathData="M54,20 A34,34 0 1,1 53.99,20 Z" />
+
+    <!-- Left Side: Forex Candlesticks -->
+    <!-- Candle 1 -->
+    <path
+        android:strokeColor="#00FFA3"
+        android:strokeWidth="1.6"
+        android:pathData="M34,38 L34,68" />
+    <path
+        android:fillColor="#00FFA3"
+        android:pathData="M31,44 h6 v16 h-6 z" />
+
+    <!-- Candle 2 -->
+    <path
+        android:strokeColor="#FFD700"
+        android:strokeWidth="1.6"
+        android:pathData="M43,32 L43,64" />
+    <path
+        android:fillColor="#FFD700"
+        android:pathData="M40,38 h6 v18 h-6 z" />
+
+    <!-- Right Side: Tactical OS Control Nodes -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="1.6"
+        android:pathData="M68,42 A5,5 0 1,1 67.99,42 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#00FFA3"
+        android:strokeWidth="1.6"
+        android:pathData="M74,54 A5,5 0 1,1 73.99,54 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFD700"
+        android:strokeWidth="1.6"
+        android:pathData="M68,66 A5,5 0 1,1 67.99,66 Z" />
+
+    <!-- Connecting Circuit Lines -->
+    <path
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="1.3"
+        android:pathData="M54,54 L64,44 M54,54 L69,54 M54,54 L64,64" />
+
+    <!-- Center Sniper Reticle & Crosshair -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#00FFA3"
+        android:strokeWidth="2"
+        android:pathData="M54,45 A9,9 0 1,1 53.99,45 Z" />
+    <path
+        android:fillColor="#FFD700"
+        android:pathData="M54,52 A2,2 0 1,1 53.99,52 Z" />
+
+    <!-- Cardinal Crosshair Ticks -->
+    <path
+        android:strokeColor="#00FFA3"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M54,6 L54,16 M54,92 L54,102 M6,54 L16,54 M92,54 L102,54" />
+</vector>
