@@ -5,8 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
+import android.os.PowerManager
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -19,13 +20,6 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
@@ -49,10 +43,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     ) { result ->
         if (result.resultCode == RESULT_OK && result.data != null) {
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val spokenText = matches?.firstOrNull()?.trim()
-            if (!spokenText.isNullOrEmpty()) {
+            val spokenText = matches?.firstOrNull()?.trim() ?: ""
+            if (spokenText.isNotEmpty()) {
                 etCommandInput.setText(spokenText)
-                handleBossCommand(spokenText)
+                executeCommand(spokenText)
             }
         }
     }
@@ -60,6 +54,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        startWakeServiceIfPermitted()
         updateStatusBadge()
     }
 
@@ -93,7 +88,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         isBossMaleVoice = prefs.getBoolean("boss_male_voice", true)
         updateVoiceLabel()
 
-        requestCorePermissions()
+        SniperWakeService.onLogCallback = { msg ->
+            runOnUiThread { appendLog(msg) }
+        }
+
+        requestAllRequiredPermissions()
+        requestIgnoreBatteryOptimization()
 
         btnEnableAccess.setOnClickListener {
             speakBoss("Ok Boss, opening Accessibility settings.")
@@ -121,33 +121,106 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         btnGoldBrief.setOnClickListener {
-            handleBossCommand("Sniper, give me live XAU/USD Gold price, intraday trend, and key support resistance levels.")
+            executeCommand("Give XAU/USD SMC daily bias, liquidity sweeps, supply/demand zones, and key support resistance levels.")
         }
 
         btnBtcBrief.setOnClickListener {
-            handleBossCommand("Sniper, give me live BTC/USD price, market structure bias, and key levels.")
+            executeCommand("Give BTC/USD market structure bias, BOS/ChoCH levels, and key liquidity targets.")
         }
 
         btnMarketNews.setOnClickListener {
-            handleBossCommand("Sniper, check today's high-impact USD Forex news events and market sentiment.")
+            executeCommand("Check high-impact USD Forex news events, session context in IST, and Gold impact.")
         }
 
         btnSendCommand.setOnClickListener {
             val cmd = etCommandInput.text.toString().trim()
             if (cmd.isNotEmpty()) {
                 etCommandInput.setText("")
-                handleBossCommand(cmd)
+                executeCommand(cmd)
             }
         }
 
         btnMicTrigger.setOnClickListener {
-            startVoiceListening()
+            startManualVoiceListening()
+        }
+
+        if (intent?.action == Intent.ACTION_ASSIST) {
+            startManualVoiceListening()
+        }
+    }
+
+    private fun executeCommand(rawInput: String) {
+        appendLog("\n[BOSS] $rawInput")
+        SniperBrain.processCommand(
+            this,
+            rawInput,
+            onLog = { log -> runOnUiThread { appendLog(log) } },
+            onSpeak = { speech -> runOnUiThread { speakBoss(speech) } }
+        )
+    }
+
+    private fun startWakeServiceIfPermitted() {
+        val micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micGranted && !SniperWakeService.isRunning) {
+            val serviceIntent = Intent(this, SniperWakeService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+            appendLog("[SYSTEM] Hands-Free 'Hey Sniper' Wake Engine ONLINE.")
+        }
+    }
+
+    private fun requestIgnoreBatteryOptimization() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun requestAllRequiredPermissions() {
+        val perms = mutableListOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.CALL_PHONE,
+            Manifest.permission.CAMERA
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            permissionLauncher.launch(missing.toTypedArray())
+        } else {
+            startWakeServiceIfPermitted()
+        }
+    }
+
+    private fun startManualVoiceListening() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak command, Boss...")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (e: Exception) {
+            appendLog("[ERROR] Voice recognizer unavailable.")
         }
     }
 
     override fun onResume() {
         super.onResume()
         updateStatusBadge()
+        startWakeServiceIfPermitted()
     }
 
     override fun onInit(status: Int) {
@@ -168,279 +241,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun updateVoiceLabel() {
-        tvVoiceMode.text = if (isBossMaleVoice) {
-            "VOICE: DEEP BOSS (MALE)"
-        } else {
-            "VOICE: TACTICAL AI (FEMALE)"
-        }
+        tvVoiceMode.text = if (isBossMaleVoice) "VOICE: DEEP BOSS (MALE)" else "VOICE: TACTICAL AI (FEMALE)"
     }
 
     private fun updateStatusBadge() {
-        val active = SniperAccessibilityService.instance != null
-        if (active) {
-            tvStatusBadge.text = "● OS CONTROL: ACTIVE & LOCKED"
+        val accActive = SniperAccessibilityService.instance != null
+        val wakeActive = SniperWakeService.isRunning
+        if (accActive && wakeActive) {
+            tvStatusBadge.text = "● OS + WAKE ENGINE: ACTIVE"
+            tvStatusBadge.setTextColor(0xFF00FFA3.toInt())
+        } else if (accActive) {
+            tvStatusBadge.text = "● OS CONTROL: ACTIVE"
             tvStatusBadge.setTextColor(0xFF00FFA3.toInt())
         } else {
-            tvStatusBadge.text = "● OS CONTROL: TAP BUTTON TO ENABLE"
+            tvStatusBadge.text = "● TAP OS CONTROL TO ENABLE"
             tvStatusBadge.setTextColor(0xFFFFD700.toInt())
         }
-    }
-
-    private fun requestCorePermissions() {
-        val perms = arrayOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.CALL_PHONE,
-            Manifest.permission.CAMERA
-        )
-        val missing = perms.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) {
-            permissionLauncher.launch(missing.toTypedArray())
-        }
-    }
-
-    private fun startVoiceListening() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak command, Boss...")
-        }
-        try {
-            speechLauncher.launch(intent)
-        } catch (e: Exception) {
-            appendLog("[ERROR] Voice recognizer unavailable on device.")
-        }
-    }
-
-    private fun handleBossCommand(rawInput: String) {
-        appendLog("\n[BOSS] $rawInput")
-
-        val cleaned = rawInput
-            .replace(Regex("(?i)^hey\\s+sniper[,\\s]*"), "")
-            .replace(Regex("(?i)^sniper[,\\s]*"), "")
-            .trim()
-
-        val lower = cleaned.lowercase(Locale.getDefault())
-        val service = SniperAccessibilityService.instance
-
-        // 1. Direct OS Navigation & Gesture Commands
-        when {
-            lower == "home" || lower == "go home" || lower.contains("home screen") -> {
-                speakBoss("Ok Boss, going to home screen.")
-                if (service?.goHome() == true) {
-                    appendLog("[SNIPER] Ok Boss, executed Home.")
-                } else {
-                    appendLog("[WARN] Enable OS Control (Accessibility) first, Boss.")
-                }
-                return
-            }
-
-            lower == "back" || lower == "go back" -> {
-                speakBoss("Ok Boss, going back.")
-                if (service?.goBack() == true) {
-                    appendLog("[SNIPER] Ok Boss, executed Back.")
-                } else {
-                    appendLog("[WARN] Enable OS Control (Accessibility) first, Boss.")
-                }
-                return
-            }
-
-            lower.contains("recent") -> {
-                speakBoss("Ok Boss, opening recent apps.")
-                service?.openRecents()
-                appendLog("[SNIPER] Ok Boss, opened Recents.")
-                return
-            }
-
-            lower.contains("notification") -> {
-                speakBoss("Ok Boss, pulling down notifications.")
-                service?.openNotifications()
-                appendLog("[SNIPER] Ok Boss, opened Notifications.")
-                return
-            }
-
-            lower.contains("scroll down") || lower.contains("neeche scroll") -> {
-                speakBoss("Ok Boss, scrolling down.")
-                service?.scrollDown()
-                appendLog("[SNIPER] Ok Boss, scrolled down.")
-                return
-            }
-
-            lower.contains("scroll up") || lower.contains("upar scroll") -> {
-                speakBoss("Ok Boss, scrolling up.")
-                service?.scrollUp()
-                appendLog("[SNIPER] Ok Boss, scrolled up.")
-                return
-            }
-
-            lower.startsWith("click ") || lower.startsWith("tap ") -> {
-                val target = cleaned.substringAfter(" ").trim()
-                speakBoss("Ok Boss, tapping $target.")
-                val clicked = service?.clickByText(target) ?: false
-                appendLog(if (clicked) "[SNIPER] Ok Boss, clicked '$target'." else "[WARN] '$target' not found on screen.")
-                return
-            }
-
-            lower.contains("open camera") || lower.contains("camera kholo") -> {
-                speakBoss("Ok Boss, opening camera.")
-                appendLog("[SNIPER] Ok Boss, launching Camera.")
-                try {
-                    startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-                } catch (e: Exception) {
-                    appendLog("[ERROR] Could not open Camera.")
-                }
-                return
-            }
-
-            lower.startsWith("open ") || lower.endsWith(" kholo") -> {
-                val appQuery = lower
-                    .removePrefix("open ")
-                    .removeSuffix(" kholo")
-                    .trim()
-                speakBoss("Ok Boss, opening $appQuery.")
-                openTargetApp(appQuery)
-                return
-            }
-
-            lower.startsWith("call ") -> {
-                val number = cleaned.substringAfter(" ").replace(" ", "")
-                if (number.any { it.isDigit() }) {
-                    speakBoss("Ok Boss, calling $number.")
-                    appendLog("[SNIPER] Ok Boss, dialing $number.")
-                    val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$number"))
-                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
-                        startActivity(callIntent)
-                    } else {
-                        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
-                    }
-                    return
-                }
-            }
-        }
-
-        // 2. Live Forex & Intelligence Query via Gemini API
-        speakBoss("Ok Boss, analyzing now.")
-        queryGeminiTactical(cleaned)
-    }
-
-    private fun openTargetApp(appName: String) {
-        val knownPackages = mapOf(
-            "tradingview" to "com.tradingview.tradingviewapp",
-            "mt4" to "net.metaquotes.metatrader4",
-            "metatrader 4" to "net.metaquotes.metatrader4",
-            "mt5" to "net.metaquotes.metatrader5",
-            "metatrader 5" to "net.metaquotes.metatrader5",
-            "telegram" to "org.telegram.messenger",
-            "whatsapp" to "com.whatsapp",
-            "youtube" to "com.google.android.youtube",
-            "chrome" to "com.android.chrome",
-            "instagram" to "com.instagram.android",
-            "settings" to "com.android.settings"
-        )
-
-        val directPkg = knownPackages[appName]
-        if (directPkg != null) {
-            val launchIntent = packageManager.getLaunchIntentForPackage(directPkg)
-            if (launchIntent != null) {
-                appendLog("[SNIPER] Ok Boss, launched $appName.")
-                startActivity(launchIntent)
-                return
-            }
-        }
-
-        val installedApps = packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-        for (appInfo in installedApps) {
-            val label = packageManager.getApplicationLabel(appInfo).toString().lowercase(Locale.getDefault())
-            if (label.contains(appName)) {
-                val intent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
-                if (intent != null) {
-                    appendLog("[SNIPER] Ok Boss, launched $label.")
-                    startActivity(intent)
-                    return
-                }
-            }
-        }
-        appendLog("[WARN] Boss, app '$appName' not found on device.")
-    }
-
-    private fun queryGeminiTactical(prompt: String) {
-        val apiKey = prefs.getString("gemini_api_key", "")?.trim() ?: ""
-        if (apiKey.isEmpty()) {
-            appendLog("[WARN] Boss, paste your Gemini API Key above and tap LOCK KEY first.")
-            speakBoss("Boss, please lock your Gemini API key first.")
-            return
-        }
-
-        appendLog("[SNIPER] Scanning live data...")
-
-        Thread {
-            try {
-                val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
-                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("x-goog-api-key", apiKey)
-                    connectTimeout = 20000
-                    readTimeout = 25000
-                    doOutput = true
-                }
-
-                val systemPrompt = """
-                    You are Sniper AI, an elite tactical personal OS & Forex trading assistant built exclusively for your Boss (Hitesh).
-                    Rules:
-                    1. Always start your reply with "Ok Boss," and maintain a sharp, loyal, concise tactical tone.
-                    2. For Forex/Crypto queries (like XAU/USD, BTC/USD, USD news), use Google Search grounding to provide current live prices, intraday bias, and exact support/resistance levels.
-                    3. Keep responses crisp, structured, and easy to read on a mobile HUD console.
-                """.trimIndent()
-
-                val payload = JSONObject().apply {
-                    put("systemInstruction", JSONObject().apply {
-                        put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-                    })
-                    put("contents", JSONArray().put(JSONObject().apply {
-                        put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                    }))
-                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-                }
-
-                OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
-                    writer.write(payload.toString())
-                    writer.flush()
-                }
-
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val responseText = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-
-                if (code in 200..299) {
-                    val json = JSONObject(responseText)
-                    val reply = json.getJSONArray("candidates")
-                        .getJSONObject(0)
-                        .getJSONObject("content")
-                        .getJSONArray("parts")
-                        .getJSONObject(0)
-                        .getString("text")
-                        .trim()
-
-                    runOnUiThread {
-                        appendLog("[SNIPER] $reply")
-                        val shortSpeech = reply.lines().firstOrNull()?.take(180) ?: "Ok Boss, analysis ready on screen."
-                        speakBoss(shortSpeech)
-                    }
-                } else {
-                    runOnUiThread {
-                        appendLog("[API ERROR $code] $responseText")
-                        speakBoss("Boss, API returned an error. Check console.")
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    appendLog("[NETWORK ERROR] ${e.message}")
-                    speakBoss("Boss, connection failed.")
-                }
-            }
-        }.start()
     }
 
     private fun speakBoss(text: String) {
@@ -449,9 +265,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun appendLog(line: String) {
         tvConsoleLog.append("\n$line")
-        svConsole.post {
-            svConsole.fullScroll(View.FOCUS_DOWN)
-        }
+        svConsole.post { svConsole.fullScroll(View.FOCUS_DOWN) }
     }
 
     override fun onDestroy() {
