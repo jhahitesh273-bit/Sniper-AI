@@ -4,26 +4,24 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.camera2.CameraManager
 import android.net.Uri
-import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
-import java.net.URLEncoder
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 
 object SniperBrain {
 
-    private var isTorchOn = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val chatHistory = mutableListOf<Pair<String, String>>() // ("user" or "model", text)
 
     fun processCommand(
         context: Context,
@@ -31,415 +29,362 @@ object SniperBrain {
         onLog: (String) -> Unit,
         onSpeak: (String) -> Unit
     ) {
-        val cleaned = rawInput
-            .replace(Regex("(?i)^hey[\\s,]+sniper[,.!\\s]*"), "")
-            .replace(Regex("(?i)^sniper[,.!\\s]*"), "")
-            .trim()
+        val cmd = rawInput.trim()
+        val lower = cmd.lowercase(Locale.getDefault())
 
-        if (cleaned.isEmpty()) {
-            onSpeak("Yes Boss? Command me.")
-            onLog("[SNIPER] Yes Boss? Listening...")
-            return
-        }
-
-        val lower = cleaned.lowercase(Locale.getDefault())
-        val acc = SniperAccessibilityService.instance
-
-        // 1. TORCH / FLASHLIGHT CONTROL
-        if (lower.contains("torch") || lower.contains("flashlight") || lower.contains("flash light")) {
-            val turnOn = !lower.contains("off") && !lower.contains("band") && !lower.contains("close")
-            toggleTorch(context, turnOn, onLog, onSpeak)
-            return
-        }
-
-        // 2. WI-FI / INTERNET / BLUETOOTH SETTINGS PANEL
-        if (lower.contains("wifi") || lower.contains("wi-fi") || lower.contains("internet") || lower.contains("data")) {
-            onSpeak("Ok Boss, opening internet controls.")
-            onLog("[SNIPER] Opening Connectivity Panel.")
-            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-            } else {
-                Intent(Settings.ACTION_WIFI_SETTINGS)
+        // 1. LOCAL SYSTEM NAVIGATION (NO API NEEDED)
+        when {
+            lower == "go home" || lower.contains("home screen") || lower.contains("home jao") -> {
+                SniperAccessibilityService.instance?.goHome()
+                reply("Home screen par aa gaye, Boss.", onLog, onSpeak)
+                return
             }
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            return
+            lower == "go back" || lower.contains("peeche jao") || lower.contains("back karo") -> {
+                SniperAccessibilityService.instance?.goBack()
+                reply("Back kar diya, Boss.", onLog, onSpeak)
+                return
+            }
+            lower.contains("open recent") || lower.contains("recent apps") -> {
+                SniperAccessibilityService.instance?.openRecents()
+                reply("Recent apps khol raha hoon.", onLog, onSpeak)
+                return
+            }
+            lower.contains("open notification") || lower.contains("notification panel") -> {
+                SniperAccessibilityService.instance?.openNotifications()
+                reply("Notifications open kar di hain.", onLog, onSpeak)
+                return
+            }
+            lower.contains("quick setting") || lower.contains("control center") -> {
+                SniperAccessibilityService.instance?.openQuickSettings()
+                reply("Quick settings khol di hain.", onLog, onSpeak)
+                return
+            }
+            lower.contains("scroll down") || lower.contains("neeche scroll") -> {
+                SniperAccessibilityService.instance?.scrollDown()
+                reply("Neeche scroll kar diya.", onLog, onSpeak)
+                return
+            }
+            lower.contains("scroll up") || lower.contains("upar scroll") -> {
+                SniperAccessibilityService.instance?.scrollUp()
+                reply("Upar scroll kar diya.", onLog, onSpeak)
+                return
+            }
+            lower.contains("open wi-fi") || lower.contains("open wifi") || lower.contains("wifi settings") -> {
+                openSystemSetting(context, Settings.ACTION_WIFI_SETTINGS)
+                reply("Wi-Fi settings khol di hain.", onLog, onSpeak)
+                return
+            }
+            lower.contains("open bluetooth") || lower.contains("bluetooth settings") -> {
+                openSystemSetting(context, Settings.ACTION_BLUETOOTH_SETTINGS)
+                reply("Bluetooth settings khol di hain.", onLog, onSpeak)
+                return
+            }
         }
 
-        if (lower.contains("bluetooth")) {
-            onSpeak("Ok Boss, opening Bluetooth settings.")
-            val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            return
-        }
-
-        // 3. NAVIGATION & GESTURES
-        if (lower == "home" || lower == "go home" || lower.contains("home screen")) {
-            onSpeak("Ok Boss.")
-            acc?.goHome()
-            onLog("[SNIPER] Executed Home.")
-            return
-        }
-        if (lower == "back" || lower == "go back" || lower == "piche jao") {
-            onSpeak("Ok Boss.")
-            acc?.goBack()
-            onLog("[SNIPER] Executed Back.")
-            return
-        }
-        if (lower.contains("recent")) {
-            onSpeak("Ok Boss, opening recents.")
-            acc?.openRecents()
-            return
-        }
-        if (lower.contains("notification")) {
-            onSpeak("Ok Boss.")
-            acc?.openNotifications()
-            return
-        }
-        if (lower.contains("quick setting") || lower.contains("control center")) {
-            onSpeak("Ok Boss.")
-            acc?.openQuickSettings()
-            return
-        }
-        if (lower.contains("scroll down") || lower.contains("neeche scroll")) {
-            onSpeak("Ok Boss.")
-            acc?.scrollDown()
-            return
-        }
-        if (lower.contains("scroll up") || lower.contains("upar scroll")) {
-            onSpeak("Ok Boss.")
-            acc?.scrollUp()
-            return
-        }
-
-        // 4. TAP / CLICK ON SCREEN ELEMENT
-        if (lower.startsWith("click ") || lower.startsWith("tap ")) {
-            val target = cleaned.substringAfter(" ").trim()
-            onSpeak("Ok Boss, tapping $target.")
-            val ok = acc?.clickByText(target) ?: false
-            onLog(if (ok) "[SNIPER] Clicked '$target'." else "[WARN] '$target' not found on screen.")
-            return
-        }
-
-        // 5. PHOTO CAPTURE (AUTO SHUTTER CLICK)
-        if (lower.contains("click photo") || lower.contains("take photo") || lower.contains("selfie") || lower.contains("photo khicho") || lower.contains("photo click")) {
-            onSpeak("Ok Boss, capturing photo now.")
-            onLog("[SNIPER] Launching camera & auto-capturing...")
+        // 2. LOCAL CAMERA PHOTO (EXPLICIT CAMERA INTENT ONLY)
+        if (lower.contains("take a photo") || lower.contains("take photo") || lower.contains("click a photo") ||
+            lower.contains("selfie lo") || lower.contains("photo khicho") || lower.contains("open camera")) {
             SniperAccessibilityService.pendingPhotoCapture = true
-            val camIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(camIntent)
+            val camIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(camIntent)
+                reply("Camera khol kar photo click kar raha hoon, Boss.", onLog, onSpeak)
+            } catch (e: Exception) {
+                reply("Camera open nahi ho paya.", onLog, onSpeak)
+            }
             return
         }
 
-        // 6. PHONEPE PAYMENT AUTOMATION
-        if (lower.contains("phonepe") || lower.contains("phone pe") || lower.contains("pay ")) {
-            handlePhonePeCommand(context, cleaned, onLog, onSpeak)
+        // 3. LOCAL PHONE CALL - STRICT ACTION PHRASES ONLY (SO NORMAL CHAT DOESN'T TRIGGER CALL)
+        if (lower.startsWith("call ") || lower.contains("ko call") || lower.contains("phone lagao") ||
+            lower.contains("call lagao") || lower.startsWith("dial ")) {
+            val target = extractCallTarget(cmd)
+            if (target.isNotEmpty()) {
+                makePhoneCall(context, target, onLog, onSpeak)
+                return
+            }
+        }
+
+        // 4. LOCAL WHATSAPP MESSAGE
+        if (lower.contains("whatsapp") && (lower.contains("send") || lower.contains("bhejo") || lower.contains("message") || lower.contains("karo"))) {
+            handleWhatsAppCommand(context, cmd, onLog, onSpeak)
             return
         }
 
-        // 7. WHATSAPP MESSAGE AUTOMATION
-        if (lower.contains("whatsapp")) {
-            handleWhatsAppCommand(context, cleaned, onLog, onSpeak)
+        // 5. LOCAL PHONEPE PAYMENT - STRICT ACTION PHRASES ONLY
+        if ((lower.contains("phonepe") || lower.contains("phone pe")) &&
+            (lower.contains("pay") || lower.contains("send") || lower.contains("bhejo") || lower.contains("payment") || lower.contains("transfer"))) {
+            handlePhonePeCommand(context, cmd, onLog, onSpeak)
             return
         }
 
-        // 8. CALL BY CONTACT NAME OR NUMBER
-        if (lower.startsWith("call ") || lower.contains("ko call") || lower.contains("call karo")) {
-            handleCallCommand(context, cleaned, onLog, onSpeak)
-            return
-        }
-
-        // 9. OPEN ANY APP (INCLUDING VIVO ALBUMS / GALLERY)
-        if (lower.startsWith("open ") || lower.endsWith(" kholo") || lower.startsWith("launch ")) {
-            val appQuery = lower
+        // 6. LOCAL OPEN ANY APP
+        if (lower.startsWith("open ") || lower.endsWith(" kholo") || lower.endsWith(" open karo")) {
+            val appName = lower
                 .removePrefix("open ")
-                .removePrefix("launch ")
                 .removeSuffix(" kholo")
+                .removeSuffix(" open karo")
                 .trim()
-            openTargetApp(context, appQuery, onLog, onSpeak)
-            return
+            if (launchAppByName(context, appName)) {
+                reply("$appName khol diya hai, Boss.", onLog, onSpeak)
+                return
+            }
         }
 
-        // 10. FOREX SMC & AI INTELLIGENCE (ZERO-429 ENGINE)
-        onSpeak("Ok Boss, scanning now.")
-        querySniperIntelligence(context, cleaned, onLog, onSpeak)
+        // 7. CONVERSATIONAL AI COMPANION + TRADING BRAIN (WITH MEMORY)
+        askGeminiConversational(context, cmd, onLog, onSpeak)
     }
 
-    private fun toggleTorch(context: Context, turnOn: Boolean, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
-        try {
-            val camManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val cameraId = camManager.cameraIdList.firstOrNull { id ->
-                camManager.getCameraCharacteristics(id)
-                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            }
-            if (cameraId != null) {
-                camManager.setTorchMode(cameraId, turnOn)
-                isTorchOn = turnOn
-                val state = if (turnOn) "ON" else "OFF"
-                onSpeak("Ok Boss, torch turned $state.")
-                onLog("[SNIPER] Torch is now $state.")
-            }
-        } catch (e: Exception) {
-            onLog("[ERROR] Torch failed: ${e.message}")
-        }
-    }
-
-    private fun handleCallCommand(context: Context, cleaned: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
-        val target = cleaned
-            .replace(Regex("(?i)^call\\s+"), "")
-            .replace(Regex("(?i)\\s*ko\\s+call.*"), "")
-            .replace(Regex("(?i)\\s*call\\s+karo.*"), "")
+    private fun extractCallTarget(cmd: String): String {
+        return cmd
+            .replace(Regex("(?i)\\b(please|can you|hey|sniper|make a|place a|give a|call|phone|lagao|laga do|karo|dial|to|ko)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
-
-        val digitsOnly = target.replace(" ", "")
-        val number = if (digitsOnly.length >= 7 && digitsOnly.all { it.isDigit() || it == '+' }) {
-            digitsOnly
-        } else {
-            findContactNumber(context, target)
-        }
-
-        if (number != null) {
-            onSpeak("Ok Boss, calling $target.")
-            onLog("[SNIPER] Dialing $target ($number)...")
-            val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$number")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
-                context.startActivity(callIntent)
-            } else {
-                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(dialIntent)
-            }
-        } else {
-            onSpeak("Boss, contact $target not found.")
-            onLog("[WARN] Contact '$target' not found.")
-        }
     }
 
-    private fun handleWhatsAppCommand(context: Context, cleaned: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
-        // Patterns: "Rishab ko whatsapp par message karo ki main aa raha hu" OR "whatsapp Rishab hello"
-        val regexHindi = Regex("(?i)(.+?)\\s+ko\\s+whatsapp.*?(?:ki|that|message)\\s+(.+)")
-        val regexEng = Regex("(?i)whatsapp\\s+(?:to\\s+)?([a-zA-Z0-9_]+)\\s+(?:saying\\s+|that\\s+|message\\s+)?(.+)")
+    private fun makePhoneCall(context: Context, target: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
+        val digitsOnly = target.replace(Regex("[^0-9+]"), "")
+        val number = if (digitsOnly.length >= 7) digitsOnly else findContactNumber(context, target)
 
-        var name = ""
-        var msg = ""
-
-        val m1 = regexHindi.find(cleaned)
-        val m2 = regexEng.find(cleaned)
-        if (m1 != null) {
-            name = m1.groupValues[1].trim()
-            msg = m1.groupValues[2].trim()
-        } else if (m2 != null) {
-            name = m2.groupValues[1].trim()
-            msg = m2.groupValues[2].trim()
-        } else {
-            openTargetApp(context, "whatsapp", onLog, onSpeak)
+        if (number.isNullOrEmpty()) {
+            reply("Boss, '$target' naam ka contact nahi mila. Ek baar naam check karke phir boliye.", onLog, onSpeak)
             return
         }
 
-        val rawNum = findContactNumber(context, name)
-        if (rawNum == null) {
-            onSpeak("Boss, $name ka number contacts mein nahi mila.")
-            onLog("[WARN] WhatsApp contact '$name' not found.")
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val action = if (hasPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL
+        val intent = Intent(action, Uri.parse("tel:$number")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        reply("$target ko call laga raha hoon, Boss.", onLog, onSpeak)
+    }
+
+    private fun handleWhatsAppCommand(context: Context, cmd: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
+        val regexTo = Regex("(?i)(?:whatsapp|send|message)\\s+(?:to\\s+)?([a-zA-Z0-9\\s]+?)\\s+(?:saying|that|message|:|-|ki)\\s+(.+)")
+        val match = regexTo.find(cmd)
+
+        val contactName: String
+        val messageText: String
+
+        if (match != null) {
+            contactName = match.groupValues[1].trim()
+            messageText = match.groupValues[2].trim()
+        } else {
+            val parts = cmd.replace(Regex("(?i)(send|whatsapp|message|on|to|ko|bhejo|karo)"), "").trim().split(" ", limit = 2)
+            contactName = parts.getOrElse(0) { "" }.trim()
+            messageText = parts.getOrElse(1) { "Hello" }.trim()
+        }
+
+        val rawNum = findContactNumber(context, contactName)
+        if (rawNum.isNullOrEmpty()) {
+            reply("WhatsApp ke liye '$contactName' ka number nahi mila, Boss.", onLog, onSpeak)
             return
         }
 
         var cleanNum = rawNum.replace(Regex("[^0-9]"), "")
         if (cleanNum.length == 10) cleanNum = "91$cleanNum"
 
-        onSpeak("Ok Boss, sending WhatsApp message to $name.")
-        onLog("[SNIPER] WhatsApp -> $name: $msg")
         SniperAccessibilityService.pendingWhatsAppSend = true
-
-        val url = "https://api.whatsapp.com/send?phone=$cleanNum&text=${URLEncoder.encode(msg, "UTF-8")}"
+        val url = "https://api.whatsapp.com/send?phone=$cleanNum&text=${URLEncoder.encode(messageText, "UTF-8")}"
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             setPackage("com.whatsapp")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+            reply("$contactName ko WhatsApp par message bhej raha hoon.", onLog, onSpeak)
+        } catch (e: Exception) {
+            reply("WhatsApp open nahi ho paya, Boss.", onLog, onSpeak)
+        }
     }
 
-    private fun handlePhonePeCommand(context: Context, cleaned: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
-        val amtMatch = Regex("(\\d+)").find(cleaned)
-        val amount = amtMatch?.groupValues?.get(1) ?: ""
+    private fun handlePhonePeCommand(context: Context, cmd: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
+        val amountMatch = Regex("\\b(\\d+)\\b").find(cmd)
+        val amount = amountMatch?.groupValues?.get(1) ?: ""
+        val namePart = cmd
+            .replace(Regex("(?i)\\b(phonepe|phone pe|pay|send|payment|transfer|rupees|rs|inr|rupaye|bhejo|to|on|via|pe|ko|\\d+)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
 
-        val nameMatch = Regex("(?i)(?:se\\s+|to\\s+)?([a-zA-Z]+)\\s+(?:ko\\s+)?\\d+").find(cleaned)
-        val name = nameMatch?.groupValues?.get(1)?.trim() ?: ""
+        SniperAccessibilityService.pendingPhonePeName = namePart
+        SniperAccessibilityService.pendingPhonePeAmount = amount
 
-        if (name.isNotEmpty() && amount.isNotEmpty()) {
-            SniperAccessibilityService.pendingPhonePeName = name
-            SniperAccessibilityService.pendingPhonePeAmount = amount
-            onSpeak("Ok Boss, opening PhonePe to pay $amount rupees to $name. Enter UPI PIN to confirm.")
-            onLog("[SNIPER] PhonePe Flow -> $name | ₹$amount")
+        val launch = context.packageManager.getLaunchIntentForPackage("com.phonepe.app")
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+            reply("PhonePe khol raha hoon $namePart ${if (amount.isNotEmpty()) "₹$amount" else ""} ke liye. PIN aane par enter kar dena Boss.", onLog, onSpeak)
         } else {
-            onSpeak("Ok Boss, opening PhonePe.")
+            reply("PhonePe install nahi hai, Boss.", onLog, onSpeak)
         }
-        openTargetApp(context, "phonepe", onLog, onSpeak)
     }
 
-    private fun findContactNumber(context: Context, nameQuery: String): String? {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            return null
-        }
-        val cursor = context.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
-            ),
-            null, null, null
-        )
-        var bestMatch: String? = null
-        cursor?.use {
-            val nameIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-            val numIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-            while (it.moveToNext()) {
-                val cName = it.getString(nameIdx) ?: ""
-                val cNum = it.getString(numIdx) ?: ""
-                if (cName.equals(nameQuery, ignoreCase = true)) return cNum
-                if (cName.contains(nameQuery, ignoreCase = true)) bestMatch = cNum
-            }
-        }
-        return bestMatch
-    }
-
-    private fun openTargetApp(context: Context, rawApp: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
-        val pm = context.packageManager
-        val normalized = when {
-            rawApp.contains("gallery") || rawApp.contains("album") || rawApp.contains("photo") -> "albums"
-            rawApp.contains("camera") -> "camera"
-            rawApp.contains("mt4") || rawApp.contains("metatrader 4") -> "metatrader 4"
-            rawApp.contains("mt5") || rawApp.contains("metatrader 5") -> "metatrader 5"
-            else -> rawApp
-        }
-
-        val knownPackages = mapOf(
-            "albums" to "com.vivo.gallery",
-            "phonepe" to "com.phonepe.app",
+    private fun launchAppByName(context: Context, name: String): Boolean {
+        val map = mapOf(
             "whatsapp" to "com.whatsapp",
+            "phonepe" to "com.phonepe.app",
+            "phone pe" to "com.phonepe.app",
             "tradingview" to "com.tradingview.tradingviewapp",
+            "trading view" to "com.tradingview.tradingviewapp",
+            "mt4" to "net.metaquotes.metatrader4",
             "metatrader 4" to "net.metaquotes.metatrader4",
+            "mt5" to "net.metaquotes.metatrader5",
             "metatrader 5" to "net.metaquotes.metatrader5",
             "telegram" to "org.telegram.messenger",
             "youtube" to "com.google.android.youtube",
             "chrome" to "com.android.chrome",
-            "instagram" to "com.instagram.android",
+            "gallery" to "com.vivo.gallery",
             "settings" to "com.android.settings"
         )
+        val pkg = map[name.lowercase(Locale.getDefault())] ?: return false
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        return true
+    }
 
-        val directPkg = knownPackages[normalized]
-        if (directPkg != null) {
-            val intent = pm.getLaunchIntentForPackage(directPkg)
-            if (intent != null) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                onSpeak("Ok Boss, opening $normalized.")
-                onLog("[SNIPER] Launched $normalized.")
-                context.startActivity(intent)
-                return
-            }
+    private fun findContactNumber(context: Context, name: String): String? {
+        if (name.isEmpty()) return null
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return null
         }
-
-        // Dynamic search across ALL installed apps on Vivo T4x
-        val launcherIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        val apps = pm.queryIntentActivities(launcherIntent, 0)
-        for (info in apps) {
-            val label = info.loadLabel(pm).toString().lowercase(Locale.getDefault())
-            if (label == normalized || label.contains(normalized) || normalized.contains(label)) {
-                val launch = pm.getLaunchIntentForPackage(info.activityInfo.packageName)
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    onSpeak("Ok Boss, opening $label.")
-                    onLog("[SNIPER] Launched $label.")
-                    context.startActivity(launch)
-                    return
+        val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val cName = cursor.getString(0) ?: ""
+                val cNum = cursor.getString(1) ?: ""
+                if (cName.contains(name, ignoreCase = true)) {
+                    return cNum
                 }
             }
         }
-
-        onSpeak("Boss, $rawApp app nahi mila.")
-        onLog("[WARN] App '$rawApp' not found.")
+        return null
     }
 
-    private fun querySniperIntelligence(
+    private fun openSystemSetting(context: Context, action: String) {
+        val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        context.startActivity(intent)
+    }
+
+    private fun askGeminiConversational(
         context: Context,
         prompt: String,
         onLog: (String) -> Unit,
         onSpeak: (String) -> Unit
     ) {
         val prefs = context.getSharedPreferences("sniper_ai_prefs", Context.MODE_PRIVATE)
-        val apiKey = prefs.getString("gemini_api_key", "")?.trim() ?: ""
-        if (apiKey.isEmpty()) {
-            onLog("[WARN] Boss, paste Gemini API Key in Sniper AI app first.")
-            onSpeak("Boss, please set your Gemini API key first.")
+        val rawKeys = prefs.getString("gemini_api_key", "")?.trim() ?: ""
+        val apiKeys = rawKeys.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+        if (apiKeys.isEmpty()) {
+            reply("Boss, pehle API key paste karke LOCK KEY dabaiye.", onLog, onSpeak)
             return
         }
 
+        val models = listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash",
+            "gemini-1.5-flash"
+        )
+
         Thread {
-            val modelsToTry = listOf("gemini-3.6-flash", "gemini-3.1-flash-lite", "gemini-3.8-flash")
-            var success = false
+            var finalAnswer: String? = null
             var lastError = ""
 
-            for (modelName in modelsToTry) {
-                try {
-                    val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent")
-                    val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                        setRequestProperty("x-goog-api-key", apiKey)
-                        connectTimeout = 20000
-                        readTimeout = 25000
-                        doOutput = true
-                    }
+            // Build conversational contents with last 8 turns of memory
+            val contentsArray = JSONArray()
+            val sysPrompt = "You are Sniper AI, a warm, witty, loyal personal AI companion and sharp SMC/ICT forex trading partner for Hitesh (call him 'Boss' naturally). Talk like a real human friend/Jarvis in natural conversational Hinglish (matching the user's language). Keep responses concise (2-4 crisp sentences) so voice playback sounds natural and lively—never robotic or bullet-heavy unless asked for trading levels. Remember previous messages in this chat."
 
-                    val systemPrompt = """
-                        You are Sniper AI, an elite personal OS & Forex SMC trading assistant built exclusively for Hitesh (Boss).
-                        Rules:
-                        1. Always begin with "Ok Boss," in a sharp, loyal tactical tone.
-                        2. Forex/Crypto Expertise: For XAU/USD, BTC/USD, XRP/USD, USOIL, and USD news, apply Smart Money Concepts (BOS, ChoCH, EQH/EQL, liquidity sweeps, supply/demand zones, Fibonacci levels), IST (UTC+5:30) London/NY session context, and exact lot size / pip / risk-reward math when asked.
-                        3. Keep responses concise, structured, and crisp.
-                    """.trimIndent()
+            contentsArray.put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
+            })
+            contentsArray.put(JSONObject().apply {
+                put("role", "model")
+                put("parts", JSONArray().put(JSONObject().put("text", "Samajh gaya Boss! Main ready hoon—chahe trading setup discuss karna ho ya normal baat-cheet, batao kya chal raha hai?")))
+            })
 
-                    val payload = JSONObject().apply {
-                        put("systemInstruction", JSONObject().apply {
-                            put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-                        })
-                        put("contents", JSONArray().put(JSONObject().apply {
-                            put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                        }))
-                    }
-
-                    OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
-                        writer.write(payload.toString())
-                        writer.flush()
-                    }
-
-                    val code = conn.responseCode
-                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                    val responseText = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-
-                    if (code in 200..299) {
-                        val reply = JSONObject(responseText)
-                            .getJSONArray("candidates").getJSONObject(0)
-                            .getJSONObject("content").getJSONArray("parts")
-                            .getJSONObject(0).getString("text").trim()
-
-                        onLog("[SNIPER] $reply")
-                        val shortSpeech = reply.lines().firstOrNull()?.take(130) ?: "Ok Boss, analysis ready."
-                        onSpeak(shortSpeech)
-                        success = true
-                        break
-                    } else {
-                        lastError = "[$modelName | $code] $responseText"
-                    }
-                } catch (e: Exception) {
-                    lastError = "[$modelName] ${e.message}"
+            synchronized(chatHistory) {
+                for ((role, msg) in chatHistory.takeLast(8)) {
+                    contentsArray.put(JSONObject().apply {
+                        put("role", role)
+                        put("parts", JSONArray().put(JSONObject().put("text", msg)))
+                    })
                 }
             }
 
-            if (!success) {
-                onLog("[API ERROR] $lastError")
-                onSpeak("Boss, API quota limit reached. Check console.")
+            contentsArray.put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+            })
+
+            val body = JSONObject().apply {
+                put("contents", contentsArray)
+            }
+
+            outerLoop@ for (apiKey in apiKeys) {
+                for (model in models) {
+                    try {
+                        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+                        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            setRequestProperty("Content-Type", "application/json")
+                            connectTimeout = 15000
+                            readTimeout = 20000
+                            doOutput = true
+                        }
+
+                        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+
+                        val code = conn.responseCode
+                        if (code == 200) {
+                            val respText = conn.inputStream.bufferedReader().readText()
+                            val json = JSONObject(respText)
+                            val text = json.getJSONArray("candidates")
+                                .getJSONObject(0)
+                                .getJSONObject("content")
+                                .getJSONArray("parts")
+                                .getJSONObject(0)
+                                .getString("text")
+                            finalAnswer = text.replace("*", "").trim()
+                            break@outerLoop
+                        } else {
+                            lastError = "[$model | $code]"
+                        }
+                    } catch (e: Exception) {
+                        lastError = e.message ?: "Network error"
+                    }
+                }
+            }
+
+            handler.post {
+                if (!finalAnswer.isNullOrEmpty()) {
+                    synchronized(chatHistory) {
+                        chatHistory.add("user" to prompt)
+                        chatHistory.add("model" to finalAnswer!!)
+                        if (chatHistory.size > 16) {
+                            chatHistory.removeAt(0)
+                            chatHistory.removeAt(0)
+                        }
+                    }
+                    reply(finalAnswer!!, onLog, onSpeak)
+                } else {
+                    reply("Boss, abhi server thoda busy hai ($lastError). Ek baar phir bolo!", onLog, onSpeak)
+                }
             }
         }.start()
+    }
+
+    private fun reply(text: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
+        onLog("\n[SNIPER] $text")
+        onSpeak(text)
     }
 }
