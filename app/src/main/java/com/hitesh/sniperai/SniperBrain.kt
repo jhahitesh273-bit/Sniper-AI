@@ -288,18 +288,17 @@ object SniperBrain {
             return
         }
 
-        val models = listOf(
+                val models = listOf(
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
             "gemini-2.0-flash",
-            "gemini-1.5-flash"
+            "gemini-2.0-flash-lite"
         )
 
         Thread {
             var finalAnswer: String? = null
-            var lastError = ""
+            val errorLog = mutableListOf<String>()
 
-            // Build conversational contents with last 8 turns of memory
             val contentsArray = JSONArray()
             val sysPrompt = "You are Sniper AI, a warm, witty, loyal personal AI companion and sharp SMC/ICT forex trading partner for Hitesh (call him 'Boss' naturally). Talk like a real human friend/Jarvis in natural conversational Hinglish (matching the user's language). Keep responses concise (2-4 crisp sentences) so voice playback sounds natural and lively—never robotic or bullet-heavy unless asked for trading levels. Remember previous messages in this chat."
 
@@ -357,10 +356,16 @@ object SniperBrain {
                             finalAnswer = text.replace("*", "").trim()
                             break@outerLoop
                         } else {
-                            lastError = "[$model | $code]"
+                            val errBody = conn.errorStream?.bufferedReader()?.readText() ?: ""
+                            val shortMsg = try {
+                                JSONObject(errBody).getJSONObject("error").getString("message").take(60)
+                            } catch (e: Exception) {
+                                "HTTP $code"
+                            }
+                            errorLog.add("$model($code): $shortMsg")
                         }
                     } catch (e: Exception) {
-                        lastError = e.message ?: "Network error"
+                        errorLog.add("$model(NET): ${e.message?.take(40)}")
                     }
                 }
             }
@@ -377,11 +382,11 @@ object SniperBrain {
                     }
                     reply(finalAnswer!!, onLog, onSpeak)
                 } else {
-                    reply("Boss, abhi server thoda busy hai ($lastError). Ek baar phir bolo!", onLog, onSpeak)
+                    val diag = errorLog.firstOrNull() ?: "Unknown error"
+                    reply("Boss, API issue aaya: $diag", onLog, onSpeak)
                 }
             }
         }.start()
-    }
 
     private fun reply(text: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
         onLog("\n[SNIPER] $text")
