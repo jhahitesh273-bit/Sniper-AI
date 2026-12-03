@@ -21,7 +21,7 @@ import java.util.Locale
 object SniperBrain {
 
     private val handler = Handler(Looper.getMainLooper())
-    private val chatHistory = mutableListOf<Pair<String, String>>() // ("user" or "model", text)
+    private val chatHistory = mutableListOf<Pair<String, String>>()
 
     fun processCommand(
         context: Context,
@@ -81,7 +81,7 @@ object SniperBrain {
             }
         }
 
-        // 2. LOCAL CAMERA PHOTO (EXPLICIT CAMERA INTENT ONLY)
+        // 2. LOCAL CAMERA PHOTO
         if (lower.contains("take a photo") || lower.contains("take photo") || lower.contains("click a photo") ||
             lower.contains("selfie lo") || lower.contains("photo khicho") || lower.contains("open camera")) {
             SniperAccessibilityService.pendingPhotoCapture = true
@@ -97,7 +97,7 @@ object SniperBrain {
             return
         }
 
-        // 3. LOCAL PHONE CALL - STRICT ACTION PHRASES ONLY (SO NORMAL CHAT DOESN'T TRIGGER CALL)
+        // 3. LOCAL PHONE CALL
         if (lower.startsWith("call ") || lower.contains("ko call") || lower.contains("phone lagao") ||
             lower.contains("call lagao") || lower.startsWith("dial ")) {
             val target = extractCallTarget(cmd)
@@ -113,7 +113,7 @@ object SniperBrain {
             return
         }
 
-        // 5. LOCAL PHONEPE PAYMENT - STRICT ACTION PHRASES ONLY
+        // 5. LOCAL PHONEPE PAYMENT
         if ((lower.contains("phonepe") || lower.contains("phone pe")) &&
             (lower.contains("pay") || lower.contains("send") || lower.contains("bhejo") || lower.contains("payment") || lower.contains("transfer"))) {
             handlePhonePeCommand(context, cmd, onLog, onSpeak)
@@ -133,7 +133,7 @@ object SniperBrain {
             }
         }
 
-        // 7. CONVERSATIONAL AI COMPANION + TRADING BRAIN (WITH MEMORY)
+        // 7. CONVERSATIONAL AI COMPANION + TRADING BRAIN
         askGeminiConversational(context, cmd, onLog, onSpeak)
     }
 
@@ -288,7 +288,7 @@ object SniperBrain {
             return
         }
 
-                val models = listOf(
+        val models = listOf(
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
             "gemini-2.0-flash",
@@ -387,6 +387,7 @@ object SniperBrain {
                 }
             }
         }.start()
+    }
 
     private fun reply(text: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
         onLog("\n[SNIPER] $text")
