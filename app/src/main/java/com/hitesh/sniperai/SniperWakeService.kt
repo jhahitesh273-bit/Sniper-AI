@@ -145,7 +145,7 @@ class SniperWakeService : Service(), TextToSpeech.OnInitListener {
                 "Sniper AI Wake Listener",
                 NotificationManager.IMPORTANCE_LOW
             )
-            getSystemService(NotificationManager.class).createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
