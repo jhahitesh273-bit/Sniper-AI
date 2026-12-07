@@ -32,6 +32,13 @@ object SniperBrain {
         val cmd = rawInput.trim()
         val lower = cmd.lowercase(Locale.getDefault())
 
+        // 0. INSTANT LOCAL GREETINGS (NO API NEEDED)
+        if (lower == "hello" || lower == "hi" || lower == "hey" || lower == "hello sniper" ||
+            lower == "hi sniper" || lower == "hey sniper" || lower == "sniper") {
+            reply("Yes Boss, bataiye kya kaam hai?", onLog, onSpeak)
+            return
+        }
+
         // 1. LOCAL SYSTEM NAVIGATION (NO API NEEDED)
         when {
             lower == "go home" || lower.contains("home screen") || lower.contains("home jao") -> {
@@ -273,6 +280,41 @@ object SniperBrain {
         context.startActivity(intent)
     }
 
+    private fun fetchActiveModelsForKey(apiKey: String): List<String> {
+        val defaults = listOf(
+            "gemini-flash-latest",
+            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite-preview",
+            "gemini-2.5-flash"
+        )
+        return try {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+            }
+            if (conn.responseCode == 200) {
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                val arr = json.getJSONArray("models")
+                val found = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val item = arr.getJSONObject(i)
+                    val methods = item.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
+                    val name = item.getString("name").removePrefix("models/")
+                    if (methods.contains("generateContent") && name.contains("flash")) {
+                        found.add(name)
+                    }
+                }
+                if (found.isNotEmpty()) (found + defaults).distinct() else defaults
+            } else {
+                defaults
+            }
+        } catch (_: Exception) {
+            defaults
+        }
+    }
+
     private fun askGeminiConversational(
         context: Context,
         prompt: String,
@@ -287,13 +329,6 @@ object SniperBrain {
             reply("Boss, pehle API key paste karke LOCK KEY dabaiye.", onLog, onSpeak)
             return
         }
-
-        val models = listOf(
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-2.0-flash",
-            "gemini-2.0-flash-lite"
-        )
 
         Thread {
             var finalAnswer: String? = null
@@ -330,7 +365,8 @@ object SniperBrain {
             }
 
             outerLoop@ for (apiKey in apiKeys) {
-                for (model in models) {
+                val activeModels = fetchActiveModelsForKey(apiKey)
+                for (model in activeModels) {
                     try {
                         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
                         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
