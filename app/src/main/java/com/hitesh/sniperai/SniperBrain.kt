@@ -16,6 +16,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 object SniperBrain {
@@ -140,8 +142,8 @@ object SniperBrain {
             }
         }
 
-        // 7. CONVERSATIONAL AI COMPANION + TRADING BRAIN
-        askGeminiConversational(context, cmd, onLog, onSpeak)
+        // 7. REAL-TIME GOOGLE SEARCH + CONVERSATIONAL AI COMPANION
+        askGeminiRealTime(context, cmd, onLog, onSpeak)
     }
 
     private fun extractCallTarget(cmd: String): String {
@@ -315,7 +317,7 @@ object SniperBrain {
         }
     }
 
-    private fun askGeminiConversational(
+    private fun askGeminiRealTime(
         context: Context,
         prompt: String,
         onLog: (String) -> Unit,
@@ -330,12 +332,14 @@ object SniperBrain {
             return
         }
 
+        val currentDateTime = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+
         Thread {
             var finalAnswer: String? = null
             val errorLog = mutableListOf<String>()
 
             val contentsArray = JSONArray()
-            val sysPrompt = "You are Sniper AI, a warm, witty, loyal personal AI companion and sharp SMC/ICT forex trading partner for Hitesh (call him 'Boss' naturally). Talk like a real human friend/Jarvis in natural conversational Hinglish (matching the user's language). Keep responses concise (2-4 crisp sentences) so voice playback sounds natural and lively—never robotic or bullet-heavy unless asked for trading levels. Remember previous messages in this chat."
+            val sysPrompt = "You are Sniper AI, a warm, witty, loyal personal AI companion and elite SMC/ICT forex trading analyst for Hitesh (call him 'Boss' naturally). Current Date & Time: $currentDateTime IST. CRITICAL RULE: Whenever asked about XAU/USD, Gold, BTC/USD, Forex pairs, USOIL, Nikkei 225, or USD economic news, ALWAYS use Google Search FIRST to fetch the exact live spot price, today's high/low, and breaking news—NEVER guess outdated historical prices. Base all Order Blocks, FVG, Liquidity Sweep, and Support/Resistance levels strictly around the live searched spot price. Keep replies crisp (3-4 natural Hinglish sentences) so voice playback sounds sharp and human."
 
             contentsArray.put(JSONObject().apply {
                 put("role", "user")
@@ -343,7 +347,7 @@ object SniperBrain {
             })
             contentsArray.put(JSONObject().apply {
                 put("role", "model")
-                put("parts", JSONArray().put(JSONObject().put("text", "Samajh gaya Boss! Main ready hoon—chahe trading setup discuss karna ho ya normal baat-cheet, batao kya chal raha hai?")))
+                put("parts", JSONArray().put(JSONObject().put("text", "Samajh gaya Boss! Main live Google Search se real-time spot price check karke hi exact SMC/ICT levels dunga.")))
             })
 
             synchronized(chatHistory) {
@@ -360,73 +364,68 @@ object SniperBrain {
                 put("parts", JSONArray().put(JSONObject().put("text", prompt)))
             })
 
-            val body = JSONObject().apply {
-                put("contents", contentsArray)
-            }
+            // Try with Live Google Search Grounding first, then without tools if a model rejects tools
+            val useSearchOptions = listOf(true, false)
 
             outerLoop@ for (apiKey in apiKeys) {
                 val activeModels = fetchActiveModelsForKey(apiKey)
-                for (model in activeModels) {
-                    try {
-                        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-                        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            setRequestProperty("Content-Type", "application/json")
-                            connectTimeout = 15000
-                            readTimeout = 20000
-                            doOutput = true
-                        }
-
-                        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-
-                        val code = conn.responseCode
-                        if (code == 200) {
-                            val respText = conn.inputStream.bufferedReader().readText()
-                            val json = JSONObject(respText)
-                            val text = json.getJSONArray("candidates")
-                                .getJSONObject(0)
-                                .getJSONObject("content")
-                                .getJSONArray("parts")
-                                .getJSONObject(0)
-                                .getString("text")
-                            finalAnswer = text.replace("*", "").trim()
-                            break@outerLoop
-                        } else {
-                            val errBody = conn.errorStream?.bufferedReader()?.readText() ?: ""
-                            val shortMsg = try {
-                                JSONObject(errBody).getJSONObject("error").getString("message").take(60)
-                            } catch (e: Exception) {
-                                "HTTP $code"
+                for (useSearch in useSearchOptions) {
+                    for (model in activeModels) {
+                        try {
+                            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+                            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                setRequestProperty("Content-Type", "application/json")
+                                connectTimeout = 18000
+                                readTimeout = 25000
+                                doOutput = true
                             }
-                            errorLog.add("$model($code): $shortMsg")
+
+                            val body = JSONObject().apply {
+                                put("contents", contentsArray)
+                                if (useSearch) {
+                                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                                }
+                            }
+
+                            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+
+                            val code = conn.responseCode
+                            if (code == 200) {
+                                val respText = conn.inputStream.bufferedReader().readText()
+                                val json = JSONObject(respText)
+                                val parts = json.getJSONArray("candidates")
+                                    .getJSONObject(0)
+                                    .getJSONObject("content")
+                                    .getJSONArray("parts")
+                                val sb = StringBuilder()
+                                for (p in 0 until parts.length()) {
+                                    val partObj = parts.getJSONObject(p)
+                                    if (partObj.has("text")) {
+                                        sb.append(partObj.getString("text")).append(" ")
+                                    }
+                                }
+                                val clean = sb.toString().replace("*", "").trim()
+                                if (clean.isNotEmpty()) {
+                                    finalAnswer = clean
+                                    break@outerLoop
+                                }
+                            } else {
+                                val errBody = conn.errorStream?.bufferedReader()?.readText() ?: ""
+                                val shortMsg = try {
+                                    JSONObject(errBody).getJSONObject("error").getString("message").take(60)
+                                } catch (e: Exception) {
+                                    "HTTP $code"
+                                }
+                                errorLog.add("$model($code): $shortMsg")
+                            }
+                        } catch (e: Exception) {
+                            errorLog.add("$model(NET): ${e.message?.take(40)}")
                         }
-                    } catch (e: Exception) {
-                        errorLog.add("$model(NET): ${e.message?.take(40)}")
                     }
                 }
             }
 
             handler.post {
                 if (!finalAnswer.isNullOrEmpty()) {
-                    synchronized(chatHistory) {
-                        chatHistory.add("user" to prompt)
-                        chatHistory.add("model" to finalAnswer!!)
-                        if (chatHistory.size > 16) {
-                            chatHistory.removeAt(0)
-                            chatHistory.removeAt(0)
-                        }
-                    }
-                    reply(finalAnswer!!, onLog, onSpeak)
-                } else {
-                    val diag = errorLog.firstOrNull() ?: "Unknown error"
-                    reply("Boss, API issue aaya: $diag", onLog, onSpeak)
-                }
-            }
-        }.start()
-    }
-
-    private fun reply(text: String, onLog: (String) -> Unit, onSpeak: (String) -> Unit) {
-        onLog("\n[SNIPER] $text")
-        onSpeak(text)
-    }
-}
+                    synchron
